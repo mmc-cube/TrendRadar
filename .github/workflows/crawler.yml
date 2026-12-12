@@ -46,11 +46,15 @@ concurrency:
 permissions:
   contents: read
   actions: write
+  pages: write
+  id-token: write
 
 jobs:
   crawl:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      pages_ready: ${{ steps.pages_check.outputs.ready }}
 
     steps:
       - name: Checkout repository
@@ -213,3 +217,40 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy cloudflare_dist --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME }}
+
+      - name: Prepare GitHub Pages assets
+        if: success()
+        id: pages_check
+        run: |
+          if [ -f index.html ]; then
+            rm -rf gh_pages_dist
+            mkdir -p gh_pages_dist
+            cp index.html gh_pages_dist/index.html
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "⚠️ 未找到 index.html，跳过 GitHub Pages 部署"
+          fi
+
+      - name: Configure GitHub Pages
+        if: success() && steps.pages_check.outputs.ready == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: success() && steps.pages_check.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: gh_pages_dist
+
+  deploy-pages:
+    name: Deploy Report to GitHub Pages
+    needs: crawl
+    runs-on: ubuntu-latest
+    if: success() && needs.crawl.outputs.pages_ready == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
